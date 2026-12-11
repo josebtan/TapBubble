@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">TapBubble</string>
+    <string name="service_desc">Muestra una burbuja flotante con una cruceta y realiza toques automáticos en el punto que elijas.</string>
+</resources>
