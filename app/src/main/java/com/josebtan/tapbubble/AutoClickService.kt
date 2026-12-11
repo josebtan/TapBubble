@@ -1,6 +1,7 @@
 package com.josebtan.tapbubble
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityService.GestureResultCallback
 import android.accessibilityservice.GestureDescription
 import android.content.Context
 import android.content.Intent
@@ -20,6 +21,7 @@ import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import kotlin.random.Random
 
 class AutoClickService : AccessibilityService() {
@@ -34,6 +36,8 @@ class AutoClickService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
 
     private var running = false
+    private var done = 0
+    private var failed = 0
     private var panel: LinearLayout? = null
     private var toggle: TextView? = null
     private var cross: CrosshairView? = null
@@ -55,6 +59,7 @@ class AutoClickService : AccessibilityService() {
         createCrosshair()
         createPanel()
         setRunning(false)
+        Toast.makeText(this, "TapBubble activo ✓", Toast.LENGTH_SHORT).show()
     }
 
     // ---------- Cruceta ----------
@@ -95,7 +100,8 @@ class AutoClickService : AccessibilityService() {
             textSize = 14f
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
-            setPadding(dp(18), dp(8), dp(18), dp(8))
+            minWidth = dp(150)
+            setPadding(dp(14), dp(8), dp(14), dp(8))
             setOnClickListener { setRunning(!running) }
         }
         val close = TextView(this).apply {
@@ -170,12 +176,22 @@ class AutoClickService : AccessibilityService() {
     }
 
     // ---------- Control iniciar / detener ----------
+    private fun updateLabel() {
+        toggle?.apply {
+            text = when {
+                !running -> "▶  INICIAR"
+                failed > 0 -> "■  DETENER  $done✓ $failed✗"
+                else -> "■  DETENER  $done✓"
+            }
+            background = pill(if (running) "#D32F2F" else "#2E7D32")
+        }
+    }
+
     private fun setRunning(value: Boolean) {
         running = value
-        toggle?.apply {
-            text = if (value) "■  DETENER" else "▶  INICIAR"
-            background = pill(if (value) "#D32F2F" else "#2E7D32")
-        }
+        done = 0
+        failed = 0
+        updateLabel()
         cross?.let { c ->
             c.active = value
             // Mientras corre, la cruceta deja pasar los toques para no bloquear el tap.
@@ -186,33 +202,60 @@ class AutoClickService : AccessibilityService() {
         if (value) handler.post(tick)
     }
 
-    private val tick = object : Runnable {
-        override fun run() {
-            if (!running) return
-            val c = cross ?: return
-            val interval = prefs.getInt("interval", 100).coerceAtLeast(20)
-            val jitter = prefs.getInt("jitter", 12).coerceAtLeast(0)
+    // Cada toque espera a que el anterior termine, para que Android no los cancele entre sí.
+    private val tick = Runnable { fireOnce() }
 
-            val loc = IntArray(2)
-            c.getLocationOnScreen(loc)
-            val cx = loc[0] + c.width / 2
-            val cy = loc[1] + c.height / 2
+    private val gestureCb = object : GestureResultCallback() {
+        override fun onCompleted(gestureDescription: GestureDescription?) {
+            done++
+            afterTap()
+        }
 
-            val x = cx + if (jitter > 0) Random.nextInt(-jitter, jitter + 1) else 0
-            val y = cy + if (jitter > 0) Random.nextInt(-jitter, jitter + 1) else 0
-            tap(x.coerceAtLeast(0).toFloat(), y.coerceAtLeast(0).toFloat(), Random.nextLong(15, 45))
-
-            val next = (interval * Random.nextDouble(0.8, 1.2)).toLong().coerceAtLeast(15)
-            handler.postDelayed(this, next)
+        override fun onCancelled(gestureDescription: GestureDescription?) {
+            failed++
+            afterTap()
         }
     }
 
-    private fun tap(x: Float, y: Float, durationMs: Long) {
-        val path = Path().apply { moveTo(x, y) }
+    private fun afterTap() {
+        if (!running) return
+        updateLabel()
+        scheduleNext()
+    }
+
+    private fun scheduleNext() {
+        if (!running) return
+        val interval = prefs.getInt("interval", 100).coerceAtLeast(20)
+        val next = (interval * Random.nextDouble(0.8, 1.2)).toLong().coerceAtLeast(15)
+        handler.removeCallbacks(tick)
+        handler.postDelayed(tick, next)
+    }
+
+    private fun fireOnce() {
+        if (!running) return
+        val c = cross
+        if (c == null) {
+            scheduleNext()
+            return
+        }
+        val jitter = prefs.getInt("jitter", 12).coerceAtLeast(0)
+        val loc = IntArray(2)
+        c.getLocationOnScreen(loc)
+        val cx = loc[0] + c.width / 2
+        val cy = loc[1] + c.height / 2
+        val x = cx + if (jitter > 0) Random.nextInt(-jitter, jitter + 1) else 0
+        val y = cy + if (jitter > 0) Random.nextInt(-jitter, jitter + 1) else 0
+
+        val path = Path().apply { moveTo(x.coerceAtLeast(0).toFloat(), y.coerceAtLeast(0).toFloat()) }
         val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0, durationMs))
+            .addStroke(GestureDescription.StrokeDescription(path, 0, Random.nextLong(40, 70)))
             .build()
-        dispatchGesture(gesture, null, null)
+
+        val accepted = dispatchGesture(gesture, gestureCb, null)
+        if (!accepted) {
+            failed++
+            afterTap()
+        }
     }
 
     // ---------- Ciclo de vida ----------

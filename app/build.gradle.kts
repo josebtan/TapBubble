@@ -11,8 +11,20 @@ android {
         applicationId = "com.josebtan.tapbubble"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
+    }
+
+    signingConfigs {
+        create("shared") {
+            storeFile = file("tapbubble.keystore")
+            storePassword = "tapbubble"
+            keyAlias = "tapbubble"
+            keyPassword = "tapbubble"
+        }
+    }
+    buildTypes {
+        getByName("debug") { signingConfig = signingConfigs.getByName("shared") }
     }
 
     compileOptions {
